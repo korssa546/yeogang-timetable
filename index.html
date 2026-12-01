@@ -103,7 +103,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
   <section class="card" id="picker" hidden>
     <h2 id="pkT">선택과목</h2>
     <p id="pkMsg"></p>
-    <p class="pk-note" id="pkNote" hidden>같은 이름 과목이 A·B처럼 나뉜 경우, 수업 시간이 다른 묶음이에요. 내 묶음을 골라 주세요.</p>
+    <p class="pk-note" id="pkNote" hidden>같은 과목이 여러 묶음으로 나뉘면 수업이 먼저 있는 요일 순서로 A·B를 붙이고, 괄호에 수업 요일을 적었어요. 내 묶음을 골라 주세요.</p>
     <div class="chips" id="pkList"></div>
     <div class="row">
       <button class="pbtn" id="pkSave">저장</button>
@@ -176,7 +176,7 @@ function resolve(m,S){
     if(ks.length===1)v={s:slot[ks[0]].s};
     else if(ks.every(k=>COMMON.test(k)))v={s:ks.map(k=>slot[k].s).join('\n')};
     else{const k=ks.find(k=>S.some(x=>matches(x.id,k,slot[k])));
-      if(k){const x=S.find(x=>matches(x.id,k,slot[k]));v={s:x.label!==k?x.label:slot[k].s,k:'sel'}}
+      if(k){const x=S.find(x=>matches(x.id,k,slot[k]));v={s:slot[k].s,k:'sel'}}
       else v={s:ks.map(k=>slot[k].s).join('\n'),k:'multi'}}
     (out[d]??={})[p]=v}
   return out}
@@ -205,7 +205,7 @@ function label(){
   $('#lab').innerHTML=(cur?'이번 주':esc(`${mon.getMonth()+1}월 ${mon.getDate()}일 주`))+`<small>${md(mon)} – ${md(f)}</small>`;
 }
 
-let pick=new Map(),pkMsgEl=null;
+let pick=new Map();
 async function openPicker(){
   if(!key){$('#setup').hidden=false;return}
   const P=$('#picker');P.hidden=false;$('#setup').hidden=true;$('#pkT').textContent=g+'학년 선택과목';$('#pkNote').hidden=true;
@@ -214,14 +214,19 @@ async function openPicker(){
     const m=await slotsFor(add(mon,-21),add(mon,4)),occ={};
     // 여러 과목이 함께 열리는 칸에서만 선택과목을 모은다. 같은 과목이 다른 반 묶음으로 따로 열리면 A·B로 나눈다.
     for(const d in m)for(const p in m[d]){const slot=m[d][p],ks=Object.keys(slot);if(ks.length<2)continue;
-      for(const k of ks){if(COMMON.test(k))continue;(occ[k]??=new Set()).add(slot[k].cls.join(','))}}
+      for(const k of ks){if(COMMON.test(k))continue;const gr=slot[k].cls.join(','),o=((occ[k]??={})[gr]??={d:new Set(),dp:new Set()});o.d.add(wday(d));o.dp.add(wday(d)*10+(+p))}}
     const items=[];
     for(const k of Object.keys(occ).sort((a,b)=>a.localeCompare(b,'ko'))){
-      const groups=[...occ[k]].sort();
-      if(groups.length===1||groups.length>4)items.push({id:k,label:k});
-      else groups.forEach((gr,i)=>items.push({id:k+'#'+gr,label:k+' '+'ABCD'[i]}));
+      const groups=Object.keys(occ[k]);
+      if(groups.length===1||groups.length>4){items.push({id:k,label:k});continue}
+      // 묶음은 그 주에 수업이 먼저 있는 순서로 A·B를 붙이고(예: 환경 A=수, 환경 B=금), 괄호에 요일을 적는다.
+      const dn=o=>[...o.d].sort().map(w=>'일월화수목금토'[w]).join('·');
+      const dpn=o=>[...o.dp].sort((a,b)=>a-b).map(x=>'일월화수목금토'[Math.floor(x/10)]+(x%10)).join('·');
+      const byDay=groups.map(gr=>dn(occ[k][gr])),clash=new Set(byDay).size<byDay.length;
+      groups.map((gr,i)=>({gr,l:clash?dpn(occ[k][gr]):byDay[i],f:Math.min(...occ[k][gr].dp)})).sort((a,b)=>a.f-b.f)
+        .forEach((x,i)=>items.push({id:k+'#'+x.gr,label:`${k} ${'ABCD'[i]} (${x.l})`}));
     }
-    for(const [id,lb] of pick)if(!items.some(x=>x.id===id))items.push({id,label:lb});
+    for(const [id,lb] of pick){const it=items.find(x=>x.id===id);if(it)pick.set(id,it.label);else items.push({id,label:lb})}
     $('#pkNote').hidden=!items.some(x=>x.id.includes('#'));
     $('#pkMsg').textContent=items.length?'같은 시간에 여러 과목이 열리는 선택과목이에요. 듣는 과목을 모두 눌러 주세요.':'최근 4주 시간표에서 선택과목을 찾지 못했어요.';
     $('#pkList').innerHTML=items.map(x=>`<button data-id="${esc(x.id)}" data-l="${esc(x.label)}" aria-pressed="${pick.has(x.id)}">${esc(x.label)}</button>`).join('');

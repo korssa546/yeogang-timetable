@@ -55,6 +55,7 @@ main{max-width:760px;margin:0 auto;padding:12px max(3vw,10px) calc(32px + env(sa
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
 .chips button{min-height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-size:15px}
 .chips button[aria-pressed=true]{background:var(--board);color:var(--chalk);border-color:var(--board)}
+.pk-note{font-size:13px;color:var(--mute);margin:-6px 0 12px}
 .legend{font-size:13px;color:var(--mute);margin-top:10px}
 .c.t{box-shadow:inset 0 0 0 2px var(--board)}
 :root[data-theme=dark] .c.t{box-shadow:inset 0 0 0 2px var(--acc)}
@@ -80,6 +81,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
   <div class="top"><h1>여강고 시간표</h1><button class="sbtn" id="setBtn">설정</button></div>
   <div class="pick">
     <div class="seg" id="gSeg"><span>학년</span></div>
+    <div class="seg" id="cSeg" hidden><span>반</span></div>
     <div class="seg" id="sSeg"><span>선택</span><button class="selb" id="selBtn">선택과목 고르기</button></div>
   </div>
 </header>
@@ -101,6 +103,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
   <section class="card" id="picker" hidden>
     <h2 id="pkT">선택과목</h2>
     <p id="pkMsg"></p>
+    <p class="pk-note" id="pkNote" hidden>같은 이름 과목이 A·B처럼 나뉜 경우, 수업 시간이 다른 묶음이에요. 내 묶음을 골라 주세요.</p>
     <div class="chips" id="pkList"></div>
     <div class="row">
       <button class="pbtn" id="pkSave">저장</button>
@@ -123,6 +126,7 @@ const OF='J10',SC='7530586',DAYS=['월','화','수','목','금'];
 const COMMON=/자율|동아리|진로|봉사|창체|창의적|휴업|휴일|행사|축제|체험|시험|고사|방학|공휴|재량/;
 const $=s=>document.querySelector(s);
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const jget=(k,d)=>{try{const v=JSON.parse(ls.get(k)||'null');return v??d}catch(e){return d}};
 const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const ymd=d=>d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
 const add=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
@@ -133,9 +137,10 @@ const ay=d=>String(d.getMonth()<2?d.getFullYear()-1:d.getFullYear());
 const hue=s=>{let h=0;for(const ch of s)h=(h*31+ch.codePointAt(0))%360;return h};
 const clean=s=>String(s||'').replace(/^[\s\-*·]+/,'').trim();
 const norm=s=>clean(s).replace(/^\[[^\]]*\]\s*/,'').trim();
-const selOf=n=>{try{return JSON.parse(ls.get('sel:'+n)||'[]')}catch(e){return[]}};
+const selOf=n=>jget('sel2:'+n,[]);          // [{id,label}]
+const wday=d=>new Date(+d.slice(0,4),+d.slice(4,6)-1,+d.slice(6,8)).getDay();
 
-let key=ls.get('neisKey')||'',g=+ls.get('g')||2,mon=thisMon(),req=0;
+let key=ls.get('neisKey')||'',g=+ls.get('g')||2,c1=+ls.get('c1')||1,mon=thisMon(),req=0;
 
 async function api(svc,params){
   const u=new URL('https://open.neis.go.kr/hub/'+svc);
@@ -148,33 +153,40 @@ async function api(svc,params){
   if(code==='ERROR-290')throw new Error('인증키가 올바르지 않아요. 설정에서 다시 넣어 주세요.');
   throw new Error(j.RESULT?.MESSAGE||'시간표를 불러오지 못했어요.');
 }
+async function classList(n){
+  const ck='cls:'+ay(mon)+':'+n,l=jget(ck,null);
+  if(l&&l.length)return l;
+  try{const rows=await api('classInfo',{AY:ay(mon),GRADE:n});const x=[...new Set(rows.map(r=>+r.CLASS_NM).filter(Boolean))].sort((a,b)=>a-b);if(x.length){ls.set(ck,JSON.stringify(x));return x}}catch(e){}
+  return[1,2,3];
+}
+// 칸(날짜·교시)마다 과목 → {s:표시이름, cls:[그 과목이 적힌 반들]}
+async function slotsFor(from,to,only){
+  const cls=only?[only]:await classList(g);
+  const all=await Promise.all(cls.map(cl=>api('hisTimetable',{GRADE:g,CLASS_NM:cl,TI_FROM_YMD:ymd(from),TI_TO_YMD:ymd(to)})));
+  const m={};
+  all.forEach((rows,i)=>{for(const r of rows){const s=clean(r.ITRT_CNTNT);if(!s)continue;const n=norm(s),slot=((m[r.ALL_TI_YMD]??={})[+r.PERIO]??={});const o=(slot[n]??={s,cls:[]});if(!o.cls.includes(cls[i]))o.cls.push(cls[i])}});
+  for(const d in m)for(const p in m[d])for(const n in m[d][p])m[d][p][n].cls.sort((a,b)=>a-b);
+  return m;
+}
+const matches=(id,n,o)=>{const i=id.indexOf('#');return i<0?id===n:id.slice(0,i)===n&&id.slice(i+1)===o.cls.join(',')};
+function resolve(m,S){
+  const out={};
+  for(const d in m)for(const p in m[d]){
+    const slot=m[d][p],ks=Object.keys(slot);let v;
+    if(ks.length===1)v={s:slot[ks[0]].s};
+    else if(ks.every(k=>COMMON.test(k)))v={s:ks.map(k=>slot[k].s).join('\n')};
+    else{const k=ks.find(k=>S.some(x=>matches(x.id,k,slot[k])));
+      if(k){const x=S.find(x=>matches(x.id,k,slot[k]));v={s:x.label!==k?x.label:slot[k].s,k:'sel'}}
+      else v={s:ks.map(k=>slot[k].s).join('\n'),k:'multi'}}
+    (out[d]??={})[p]=v}
+  return out}
 
 function segs(){
   $('#gSeg').innerHTML='<span>학년</span>'+[1,2,3].map(n=>`<button data-g="${n}" aria-pressed="${n===g}">${n}</button>`).join('');
+  $('#cSeg').hidden=g!==1;$('#sSeg').hidden=g===1;
+  if(g===1)classList(1).then(l=>{if(!l.includes(c1)){c1=l[0];ls.set('c1',c1)}$('#cSeg').innerHTML='<span>반</span>'+l.map(n=>`<button data-c="${n}" aria-pressed="${n===c1}">${n}</button>`).join('')});
+  const S=selOf(g);$('#selBtn').textContent=S.length?S.map(x=>x.label).join(' · '):'선택과목 고르기';
 }
-async function classList(){
-  const ck='cls:'+ay(mon)+':'+g;let l=null;try{l=JSON.parse(ls.get(ck)||'null')}catch(e){}
-  if(l&&l.length)return l;
-  try{const rows=await api('classInfo',{AY:ay(mon),GRADE:g});l=[...new Set(rows.map(r=>+r.CLASS_NM).filter(Boolean))].sort((a,b)=>a-b);if(l.length){ls.set(ck,JSON.stringify(l));return l}}catch(e){}
-  return[1,2,3];
-}
-// 학년 전체 반의 시간표를 한 칸(날짜·교시)마다 합친다
-async function gradeSlots(from,to){
-  const cls=await classList();
-  const all=await Promise.all(cls.map(cl=>api('hisTimetable',{GRADE:g,CLASS_NM:cl,TI_FROM_YMD:ymd(from),TI_TO_YMD:ymd(to)})));
-  const m={};
-  for(const rows of all)for(const r of rows){const s=clean(r.ITRT_CNTNT);if(!s)continue;const a=((m[r.ALL_TI_YMD]??={})[+r.PERIO]??=[]);if(!a.some(x=>norm(x)===norm(s)))a.push(s)}
-  return m;
-}
-function resolve(sl,S){
-  const out={};
-  for(const d in sl)for(const p in sl[d]){
-    const o=sl[d][p],n=o.map(norm);let v;
-    if(o.length===1)v={s:o[0]};
-    else if(n.every(x=>COMMON.test(x)))v={s:o.join('\n')};
-    else{const i=n.findIndex(x=>S.includes(x));v=i>=0?{s:o[i],k:'sel'}:{s:o.join('\n'),k:'multi'}}
-    (out[d]??={})[p]=v}
-  return out}
 
 function render(map,loading){
   const days=DAYS.map((_,i)=>add(mon,i)),today=ymd(new Date());
@@ -183,47 +195,52 @@ function render(map,loading){
   for(let p=1;p<=maxP;p++){
     h+=`<div class="pn">${p}</div>`;
     for(const d of days){const k=ymd(d),s=map[k]?.[p],t=k===today?' t':'';
-      h+=s?`<div class="c${t}${s.k?' '+s.k:''}" style="--h:${hue(norm(s.s))}">${esc(s.s)}</div>`:`<div class="c e${t}"></div>`}
+      h+=s?`<div class="c${t}${s.k?' '+s.k:''}" style="--h:${hue(norm(s.s).replace(/\s[A-Z]$/,''))}">${esc(s.s)}</div>`:`<div class="c e${t}"></div>`}
   }
   $('#legend').hidden=!Object.values(map).some(d=>Object.values(d).some(v=>v.k));
   const g2=$('#grid');g2.innerHTML=h;g2.classList.toggle('load',!!loading);
 }
-
 function label(){
   const f=add(mon,4),cur=+mon===+thisMon();
   $('#lab').innerHTML=(cur?'이번 주':esc(`${mon.getMonth()+1}월 ${mon.getDate()}일 주`))+`<small>${md(mon)} – ${md(f)}</small>`;
 }
-function selLabel(){const S=selOf(g);$('#selBtn').textContent=S.length?S.join(' · '):'선택과목 고르기'}
 
-let pick=new Set();
+let pick=new Map(),pkMsgEl=null;
 async function openPicker(){
   if(!key){$('#setup').hidden=false;return}
-  const P=$('#picker');P.hidden=false;$('#setup').hidden=true;$('#pkT').textContent=g+'학년 선택과목';
-  pick=new Set(selOf(g));$('#pkList').innerHTML='';$('#pkMsg').textContent='최근 4주 시간표에서 선택과목을 찾는 중…';
+  const P=$('#picker');P.hidden=false;$('#setup').hidden=true;$('#pkT').textContent=g+'학년 선택과목';$('#pkNote').hidden=true;
+  pick=new Map(selOf(g).map(x=>[x.id,x.label]));$('#pkList').innerHTML='';$('#pkMsg').textContent='최근 4주 시간표에서 선택과목을 찾는 중…';
   try{
-    const sl=await gradeSlots(add(mon,-21),add(mon,4)),pool=new Set();
-    for(const d in sl)for(const p in sl[d]){const n=sl[d][p].map(norm);if(n.length>1)n.forEach(x=>{if(!COMMON.test(x))pool.add(x)})}
-    selOf(g).forEach(x=>pool.add(x));
-    const list=[...pool].sort((a,b)=>a.localeCompare(b,'ko'));
-    $('#pkMsg').textContent=list.length?'같은 시간에 여러 과목이 열리는 선택과목이에요. 듣는 과목을 모두 눌러 주세요.':'최근 4주 시간표에서 선택과목을 찾지 못했어요.';
-    drawChips(list);
+    const m=await slotsFor(add(mon,-21),add(mon,4)),occ={};
+    // 여러 과목이 함께 열리는 칸에서만 선택과목을 모은다. 같은 과목이 다른 반 묶음으로 따로 열리면 A·B로 나눈다.
+    for(const d in m)for(const p in m[d]){const slot=m[d][p],ks=Object.keys(slot);if(ks.length<2)continue;
+      for(const k of ks){if(COMMON.test(k))continue;(occ[k]??=new Set()).add(slot[k].cls.join(','))}}
+    const items=[];
+    for(const k of Object.keys(occ).sort((a,b)=>a.localeCompare(b,'ko'))){
+      const groups=[...occ[k]].sort();
+      if(groups.length===1||groups.length>4)items.push({id:k,label:k});
+      else groups.forEach((gr,i)=>items.push({id:k+'#'+gr,label:k+' '+'ABCD'[i]}));
+    }
+    for(const [id,lb] of pick)if(!items.some(x=>x.id===id))items.push({id,label:lb});
+    $('#pkNote').hidden=!items.some(x=>x.id.includes('#'));
+    $('#pkMsg').textContent=items.length?'같은 시간에 여러 과목이 열리는 선택과목이에요. 듣는 과목을 모두 눌러 주세요.':'최근 4주 시간표에서 선택과목을 찾지 못했어요.';
+    $('#pkList').innerHTML=items.map(x=>`<button data-id="${esc(x.id)}" data-l="${esc(x.label)}" aria-pressed="${pick.has(x.id)}">${esc(x.label)}</button>`).join('');
   }catch(e){$('#pkMsg').textContent=e instanceof TypeError?'인터넷 연결을 확인해 주세요.':e.message}
 }
-function drawChips(list){$('#pkList').innerHTML=list.map(x=>`<button data-s="${esc(x)}" aria-pressed="${pick.has(x)}">${esc(x)}</button>`).join('')}
 
 async function load(){
   label();const msg=$('#msg');msg.className='msg';
   if(!key){$('#setup').hidden=false;render({});msg.textContent='인증키를 넣으면 시간표가 나와요.';return}
-  const S=selOf(g),id=++req,ck=`tt3:${g}:${ymd(mon)}:${S.join('|')}`;
-  let cached=null;try{cached=JSON.parse(ls.get(ck)||'null')}catch(e){}
+  const S=g===1?[]:selOf(g),id=++req,ck=`tt4:${g}:${g===1?c1:''}:${ymd(mon)}:${S.map(x=>x.id).join('|')}`;
+  const cached=jget(ck,null);
   if(cached){render(cached.m);msg.textContent='저장된 시간표 · 새로 확인 중…'}else{render({},true);msg.textContent='불러오는 중…'}
   try{
-    const sl=await gradeSlots(mon,add(mon,4));
+    const sl=await slotsFor(mon,add(mon,4),g===1?c1:0);
     if(id!==req)return;
     const m=resolve(sl,S),has=Object.keys(m).length;
     render(m);ls.set(ck,JSON.stringify({m,at:Date.now()}));
     const left=Object.values(m).some(d=>Object.values(d).some(v=>v.k==='multi'));
-    msg.textContent=!has?'이 주는 등록된 시간표가 없어요. 방학·휴일이거나 학교가 아직 입력하지 않았을 수 있어요.':left?`${g}학년 · 위의 "선택" 버튼에서 듣는 과목을 고르면 내 시간표만 남아요.`:`${g}학년 내 시간표`;
+    msg.textContent=!has?'이 주는 등록된 시간표가 없어요. 방학·휴일이거나 학교가 아직 입력하지 않았을 수 있어요.':g===1?`1학년 ${c1}반`:left?`${g}학년 · 위의 "선택" 버튼에서 듣는 과목을 고르면 내 시간표만 남아요.`:`${g}학년 내 시간표`;
   }catch(e){
     if(id!==req)return;
     if(!cached)render({});
@@ -231,20 +248,21 @@ async function load(){
   }
 }
 
-$('#gSeg').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;g=+b.dataset.g;ls.set('g',g);segs();selLabel();$('#picker').hidden=true;load()});
+$('#gSeg').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;g=+b.dataset.g;ls.set('g',g);$('#picker').hidden=true;segs();load()});
+$('#cSeg').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;c1=+b.dataset.c;ls.set('c1',c1);segs();load()});
 $('#prev').onclick=()=>{mon=add(mon,-7);load()};
 $('#next').onclick=()=>{mon=add(mon,7);load()};
 $('#lab').onclick=()=>{mon=thisMon();load()};
 $('#setBtn').onclick=()=>{const s=$('#setup');s.hidden=!s.hidden;$('#keyIn').value=key;if(!s.hidden)$('#keyIn').focus()};
 $('#keyClose').onclick=()=>{$('#setup').hidden=true};
-$('#keySave').onclick=()=>{key=$('#keyIn').value.trim();ls.set('neisKey',key);$('#setup').hidden=!!key;load()};
+$('#keySave').onclick=()=>{key=$('#keyIn').value.trim();ls.set('neisKey',key);$('#setup').hidden=!!key;segs();load()};
 let sx=null;$('#grid').addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
 $('#grid').addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>70){mon=add(mon,dx<0?7:-7);load()}});
-$('#pkList').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;const x=b.dataset.s;pick.has(x)?pick.delete(x):pick.add(x);b.setAttribute('aria-pressed',pick.has(x))});
+$('#pkList').addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(!b)return;const x=b.dataset.id;pick.has(x)?pick.delete(x):pick.set(x,b.dataset.l);b.setAttribute('aria-pressed',pick.has(x))});
 $('#selBtn').onclick=()=>{const P=$('#picker');if(!P.hidden){P.hidden=true;return}openPicker()};
 $('#pkClose').onclick=()=>{$('#picker').hidden=true};
-$('#pkSave').onclick=()=>{ls.set('sel:'+g,JSON.stringify([...pick]));$('#picker').hidden=true;selLabel();load()};
-segs();selLabel();load();
+$('#pkSave').onclick=()=>{ls.set('sel2:'+g,JSON.stringify([...pick].map(([id,label])=>({id,label}))));$('#picker').hidden=true;segs();load()};
+segs();load();
 }
 </script>
 </body>

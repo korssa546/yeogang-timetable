@@ -47,7 +47,15 @@ main{max-width:760px;margin:0 auto;padding:12px max(3vw,10px) calc(32px + env(sa
 .dh.now{background:var(--board);color:#cfd8d2}.dh.now b{color:var(--chalk)}
 .pn{display:grid;place-items:center;font-size:13px;color:var(--mute);font-weight:600}
 .c{min-height:54px;border-radius:10px;padding:6px 3px;display:grid;place-items:center;text-align:center;font-size:13.5px;line-height:1.25;font-weight:600;word-break:keep-all;overflow-wrap:anywhere;background:light-dark(hsl(var(--h) 70% 91%),hsl(var(--h) 28% 22%));color:light-dark(hsl(var(--h) 45% 22%),hsl(var(--h) 60% 88%))}
+.c{position:relative}
 .c.e{background:transparent;border:1px dashed var(--line)}
+.c.sel::after{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.55}
+.c.multi{background:transparent;border:1.5px dashed var(--mute);color:var(--mute);font-size:11.5px;font-weight:500;white-space:pre-line}
+.selb{flex:1;min-width:0;min-height:40px;padding:0 14px;border-radius:999px;border:1.5px dashed #ffffff80;background:#ffffff10;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.chips button{min-height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-size:15px}
+.chips button[aria-pressed=true]{background:var(--board);color:var(--chalk);border-color:var(--board)}
+.legend{font-size:13px;color:var(--mute);margin-top:10px}
 .c.t{box-shadow:inset 0 0 0 2px var(--board)}
 :root[data-theme=dark] .c.t{box-shadow:inset 0 0 0 2px var(--acc)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .c.t{box-shadow:inset 0 0 0 2px var(--acc)}}
@@ -73,6 +81,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
   <div class="pick">
     <div class="seg" id="gSeg"><span>학년</span></div>
     <div class="seg" id="cSeg"><span>반</span></div>
+    <div class="seg" id="sSeg" hidden><span>선택</span><button class="selb" id="selBtn">선택과목 고르기</button></div>
   </div>
 </header>
 <main>
@@ -90,6 +99,15 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
       <button class="lbtn" id="keyClose">닫기</button>
     </div>
   </section>
+  <section class="card" id="picker" hidden>
+    <h2 id="pkT">선택과목</h2>
+    <p id="pkMsg"></p>
+    <div class="chips" id="pkList"></div>
+    <div class="row">
+      <button class="pbtn" id="pkSave">저장</button>
+      <button class="lbtn" id="pkClose">닫기</button>
+    </div>
+  </section>
   <div class="wk">
     <button id="prev" aria-label="이전 주">‹</button>
     <button class="lab" id="lab" aria-label="이번 주로">이번 주<small></small></button>
@@ -97,6 +115,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
   </div>
   <div class="msg" id="msg"></div>
   <div class="grid" id="grid"></div>
+  <p class="legend" id="legend" hidden>점 표시는 고른 선택과목, 점선 칸은 아직 안 고른 선택과목 묶음이에요.</p>
   <p class="foot">자료: 나이스 교육정보 개방 포털 · 학교가 입력한 시간표라 당일 교체 수업은 늦게 반영될 수 있어요.</p>
 </main>
 <script>
@@ -113,6 +132,10 @@ const thisMon=()=>monOf(new Date());
 const ay=d=>String(d.getMonth()<2?d.getFullYear()-1:d.getFullYear());
 const hue=s=>{let h=0;for(const ch of s)h=(h*31+ch.codePointAt(0))%360;return h};
 const clean=s=>String(s||'').replace(/^[\s\-*·]+/,'').trim();
+const norm=s=>clean(s).replace(/^\[[^\]]*\]\s*/,'').trim();
+const selOf=n=>{try{return JSON.parse(ls.get('sel:'+n)||'[]')}catch(e){return[]}};
+const modeOf=n=>ls.get('mode:'+n)||'multi';
+let clsL=[];
 
 let key=ls.get('neisKey')||'',g=+ls.get('g')||1,c=+ls.get('c')||1,mon=thisMon(),req=0;
 
@@ -133,7 +156,7 @@ function segs(){
 }
 async function classes(){
   const ck='cls:'+ay(mon)+':'+g;let list=JSON.parse(ls.get(ck)||'null');
-  const draw=()=>{const l=list&&list.length?list:[1,2,3];if(!l.includes(c)){c=l[0];ls.set('c',c)}
+  const draw=()=>{const l=list&&list.length?list:[1,2,3];clsL=l;if(!l.includes(c)){c=l[0];ls.set('c',c)}
     $('#cSeg').innerHTML='<span>반</span>'+l.map(n=>`<button data-c="${n}" aria-pressed="${n===c}">${n}</button>`).join('')};
   draw();
   if(!list&&key){try{const rows=await api('classInfo',{AY:ay(mon),GRADE:g});list=[...new Set(rows.map(r=>+r.CLASS_NM).filter(Boolean))].sort((a,b)=>a-b);if(list.length){ls.set(ck,JSON.stringify(list));draw()}}catch(e){}}
@@ -146,8 +169,9 @@ function render(map,loading){
   for(let p=1;p<=maxP;p++){
     h+=`<div class="pn">${p}</div>`;
     for(const d of days){const k=ymd(d),s=map[k]?.[p],t=k===today?' t':'';
-      h+=s?`<div class="c${t}" style="--h:${hue(s)}">${esc(s)}</div>`:`<div class="c e${t}"></div>`}
+      h+=s?`<div class="c${t}${s.k?' '+s.k:''}" style="--h:${hue(norm(s.s))}">${esc(s.s)}</div>`:`<div class="c e${t}"></div>`}
   }
+  $('#legend').hidden=!Object.values(map).some(d=>Object.values(d).some(v=>v.k));
   const g2=$('#grid');g2.innerHTML=h;g2.classList.toggle('load',!!loading);
 }
 
@@ -156,15 +180,46 @@ function label(){
   $('#lab').innerHTML=(cur?'이번 주':'')+(!cur?esc(`${mon.getMonth()+1}월 ${mon.getDate()}일 주`):'')+`<small>${md(mon)} – ${md(f)}</small>`;
 }
 
+function slots(rows){const m={};for(const r of rows){const s=clean(r.ITRT_CNTNT);if(!s)continue;const a=((m[r.ALL_TI_YMD]??={})[+r.PERIO]??=[]);if(!a.some(x=>norm(x)===norm(s)))a.push(s)}return m}
+function resolve(home,others,S,mode){
+  const out={};
+  for(const d in home)for(const p in home[d]){
+    const o=home[d][p],n=o.map(norm);let v;
+    if(o.length>1){const i=n.findIndex(x=>S.includes(x));v=i>=0?{s:o[i],k:'sel'}:{s:o.join('\n'),k:'multi'}}
+    else if(S.includes(n[0]))v={s:o[0],k:'sel'};
+    else{let X=null;if(mode==='cross')X=S.find(x=>others.some(om=>(om[d]?.[p]||[]).some(y=>norm(y)===x)));v=X?{s:X,k:'sel'}:{s:o[0]}}
+    (out[d]??={})[p]=v}
+  return out}
+function selLabel(){const S=selOf(g);$('#sSeg').hidden=g===1;$('#selBtn').textContent=S.length?S.join(' · '):'선택과목 고르기'}
+let pick=new Set(),pkMode='multi';
+async function openPicker(){
+  if(!key){$('#setup').hidden=false;return}
+  const P=$('#picker');P.hidden=false;$('#setup').hidden=true;$('#pkT').textContent=g+'학년 선택과목';
+  pick=new Set(selOf(g));$('#pkList').innerHTML='';$('#pkMsg').textContent='최근 4주 시간표에서 과목을 찾는 중…';
+  try{
+    const cls=clsL.length?clsL:[1,2,3];
+    const all=await Promise.all(cls.map(cl=>api('hisTimetable',{GRADE:g,CLASS_NM:cl,pSize:1000,TI_FROM_YMD:ymd(add(mon,-21)),TI_TO_YMD:ymd(add(mon,4))})));
+    const multi=new Set(),every=new Set();
+    for(const rows of all){const m=slots(rows);for(const d in m)for(const p in m[d]){const n=m[d][p].map(norm);n.forEach(x=>every.add(x));if(n.length>1)n.forEach(x=>multi.add(x))}}
+    pkMode=multi.size?'multi':'cross';
+    const list=[...(multi.size?multi:every)].sort((a,b)=>a.localeCompare(b,'ko'));
+    $('#pkMsg').textContent=!list.length?'최근 4주에 등록된 시간표가 없어요.':multi.size?'한 교시에 여러 과목이 함께 있는 칸에서 찾은 선택과목이에요. 듣는 과목을 모두 눌러 주세요.':'한 칸에 여러 과목이 겹친 경우는 없어서, '+g+'학년 전체 과목을 보여드려요. 듣는 선택과목만 눌러 주세요.';
+    drawChips(list);
+  }catch(e){$('#pkMsg').textContent=e instanceof TypeError?'인터넷 연결을 확인해 주세요.':e.message}
+}
+function drawChips(list){$('#pkList').innerHTML=list.map(x=>`<button data-s="${esc(x)}" aria-pressed="${pick.has(x)}">${esc(x)}</button>`).join('')}
+
 async function load(){
   label();const msg=$('#msg');msg.className='msg';
   if(!key){$('#setup').hidden=false;render({});msg.textContent='인증키를 넣으면 시간표가 나와요.';return}
-  const id=++req,ck=`tt:${g}-${c}:${ymd(mon)}`,cached=JSON.parse(ls.get(ck)||'null');
+  const S=g>1?selOf(g):[],mode=modeOf(g);
+  const id=++req,ck=`tt2:${g}-${c}:${ymd(mon)}:${mode}:${S.join('|')}`,cached=JSON.parse(ls.get(ck)||'null');
   if(cached){render(cached.m);msg.textContent='저장된 시간표 · 새로 확인 중…'}else{render({},true);msg.textContent='불러오는 중…'}
   try{
-    const rows=await api('hisTimetable',{GRADE:g,CLASS_NM:c,TI_FROM_YMD:ymd(mon),TI_TO_YMD:ymd(add(mon,4))});
+    const need=mode==='cross'&&S.length?[...new Set([c,...(clsL.length?clsL:[1,2,3])])]:[c];
+    const all=await Promise.all(need.map(cl=>api('hisTimetable',{GRADE:g,CLASS_NM:cl,TI_FROM_YMD:ymd(mon),TI_TO_YMD:ymd(add(mon,4))})));
     if(id!==req)return;
-    const m={};for(const r of rows){const s=clean(r.ITRT_CNTNT);if(!s)continue;(m[r.ALL_TI_YMD]??={})[+r.PERIO]=s}
+    const rows=all[0],m=resolve(slots(rows),need.length>1?all.slice(1).map(slots):[],S,mode);
     render(m);ls.set(ck,JSON.stringify({m,at:Date.now()}));
     msg.textContent=rows.length?`${g}학년 ${c}반`:'이 주는 등록된 시간표가 없어요. 방학·휴일이거나 학교가 아직 입력하지 않았을 수 있어요.';
   }catch(e){
@@ -174,7 +229,7 @@ async function load(){
   }
 }
 
-$('#gSeg').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;g=+b.dataset.g;ls.set('g',g);segs();classes().then(load)});
+$('#gSeg').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;g=+b.dataset.g;ls.set('g',g);segs();selLabel();$('#picker').hidden=true;classes().then(load)});
 $('#cSeg').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;c=+b.dataset.c;ls.set('c',c);classes();load()});
 $('#prev').onclick=()=>{mon=add(mon,-7);load()};
 $('#next').onclick=()=>{mon=add(mon,7);load()};
@@ -185,7 +240,11 @@ $('#keySave').onclick=()=>{key=$('#keyIn').value.trim();ls.set('neisKey',key);$(
 let sx=null;$('#grid').addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
 $('#grid').addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>70){mon=add(mon,dx<0?7:-7);load()}});
 
-segs();classes();load();
+$('#pkList').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;const x=b.dataset.s;pick.has(x)?pick.delete(x):pick.add(x);b.setAttribute('aria-pressed',pick.has(x))});
+$('#selBtn').onclick=()=>{const P=$('#picker');if(!P.hidden){P.hidden=true;return}openPicker()};
+$('#pkClose').onclick=()=>{$('#picker').hidden=true};
+$('#pkSave').onclick=()=>{ls.set('sel:'+g,JSON.stringify([...pick]));ls.set('mode:'+g,pkMode);$('#picker').hidden=true;selLabel();load()};
+segs();selLabel();classes();load();
 }
 </script>
 </body>

@@ -78,7 +78,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
 </head>
 <body>
 <header class="board">
-  <div class="top"><h1>여강고 시간표</h1><button class="sbtn" id="setBtn">설정</button></div>
+  <div class="top"><h1>여강고 시간표</h1></div>
   <div class="pick">
     <div class="seg" id="gSeg"><span>학년</span></div>
     <div class="seg" id="cSeg" hidden><span>반</span></div>
@@ -86,20 +86,6 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
   </div>
 </header>
 <main>
-  <section class="card" id="setup" hidden>
-    <h2>인증키 넣기</h2>
-    <p>나이스 시간표를 다 받으려면 무료 인증키가 필요해요. 한 번만 넣으면 이 폰에 저장돼요.</p>
-    <ol>
-      <li><a href="https://open.neis.go.kr" target="_blank" rel="noopener">open.neis.go.kr</a> 가입 후 로그인</li>
-      <li>마이페이지 → 인증키 발급 (활용 목적은 "개인 시간표 조회" 정도로)</li>
-      <li>받은 키를 아래에 붙여넣기</li>
-    </ol>
-    <div class="row">
-      <input id="keyIn" autocomplete="off" spellcheck="false" placeholder="인증키 붙여넣기">
-      <button class="pbtn" id="keySave">저장</button>
-      <button class="lbtn" id="keyClose">닫기</button>
-    </div>
-  </section>
   <section class="card" id="picker" hidden>
     <h2 id="pkT">선택과목</h2>
     <p id="pkMsg"></p>
@@ -122,7 +108,7 @@ a{color:light-dark(#1f5c43,#8fd3b0)}
 </main>
 <script>
 {
-const OF='J10',SC='7530586',DAYS=['월','화','수','목','금'];
+const API='https://yeogang-timetable-api.i2148195.workers.dev/',DAYS=['월','화','수','목','금'];
 const COMMON=/자율|동아리|진로|봉사|창체|창의적|휴업|휴일|행사|축제|체험|시험|고사|방학|공휴|재량/;
 const $=s=>document.querySelector(s);
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
@@ -140,17 +126,19 @@ const norm=s=>clean(s).replace(/^\[[^\]]*\]\s*/,'').trim();
 const selOf=n=>jget('sel2:'+n,[]);          // [{id,label}]
 const wday=d=>new Date(+d.slice(0,4),+d.slice(4,6)-1,+d.slice(6,8)).getDay();
 
-let key=ls.get('neisKey')||'',g=+ls.get('g')||2,c1=+ls.get('c1')||1,mon=thisMon(),req=0;
+let g=+ls.get('g')||2,c1=+ls.get('c1')||1,mon=thisMon(),req=0;
 
 async function api(svc,params){
-  const u=new URL('https://open.neis.go.kr/hub/'+svc);
-  const p={Type:'json',pIndex:1,pSize:1000,ATPT_OFCDC_SC_CODE:OF,SD_SCHUL_CODE:SC,KEY:key,...params};
+  // 인증키는 중간 서버(Cloudflare Worker)에만 있다. 사이트는 학년·날짜만 보낸다.
+  const u=new URL(API+svc);
+  const p={pIndex:1,pSize:1000,...params};
   for(const k in p)u.searchParams.set(k,p[k]);
   const r=await fetch(u.toString());const j=await r.json();
   if(j[svc])return j[svc][1]?.row||[];
   const code=j.RESULT?.CODE||'';
   if(code==='INFO-200')return[];
-  if(code==='ERROR-290')throw new Error('인증키가 올바르지 않아요. 설정에서 다시 넣어 주세요.');
+  if(code==='SERVER-KEY')throw new Error('시간표 서버 준비 중이에요. 잠시 후 다시 열어 주세요.');
+  if(code==='ERROR-290')throw new Error('시간표 서버의 인증키에 문제가 있어요.');
   throw new Error(j.RESULT?.MESSAGE||'시간표를 불러오지 못했어요.');
 }
 async function classList(n){
@@ -207,8 +195,7 @@ function label(){
 
 let pick=new Map();
 async function openPicker(){
-  if(!key){$('#setup').hidden=false;return}
-  const P=$('#picker');P.hidden=false;$('#setup').hidden=true;$('#pkT').textContent=g+'학년 선택과목';$('#pkNote').hidden=true;
+  const P=$('#picker');P.hidden=false;$('#pkT').textContent=g+'학년 선택과목';$('#pkNote').hidden=true;
   pick=new Map(selOf(g).map(x=>[x.id,x.label]));$('#pkList').innerHTML='';$('#pkMsg').textContent='최근 4주 시간표에서 선택과목을 찾는 중…';
   try{
     const m=await slotsFor(add(mon,-21),add(mon,4)),occ={};
@@ -235,7 +222,6 @@ async function openPicker(){
 
 async function load(){
   label();const msg=$('#msg');msg.className='msg';
-  if(!key){$('#setup').hidden=false;render({});msg.textContent='인증키를 넣으면 시간표가 나와요.';return}
   const S=g===1?[]:selOf(g),id=++req,ck=`tt4:${g}:${g===1?c1:''}:${ymd(mon)}:${S.map(x=>x.id).join('|')}`;
   const cached=jget(ck,null);
   if(cached){render(cached.m);msg.textContent='저장된 시간표 · 새로 확인 중…'}else{render({},true);msg.textContent='불러오는 중…'}
@@ -258,9 +244,6 @@ $('#cSeg').addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(
 $('#prev').onclick=()=>{mon=add(mon,-7);load()};
 $('#next').onclick=()=>{mon=add(mon,7);load()};
 $('#lab').onclick=()=>{mon=thisMon();load()};
-$('#setBtn').onclick=()=>{const s=$('#setup');s.hidden=!s.hidden;$('#keyIn').value=key;if(!s.hidden)$('#keyIn').focus()};
-$('#keyClose').onclick=()=>{$('#setup').hidden=true};
-$('#keySave').onclick=()=>{key=$('#keyIn').value.trim();ls.set('neisKey',key);$('#setup').hidden=!!key;segs();load()};
 let sx=null;$('#grid').addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
 $('#grid').addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;sx=null;if(Math.abs(dx)>70){mon=add(mon,dx<0?7:-7);load()}});
 $('#pkList').addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(!b)return;const x=b.dataset.id;pick.has(x)?pick.delete(x):pick.set(x,b.dataset.l);b.setAttribute('aria-pressed',pick.has(x))});
